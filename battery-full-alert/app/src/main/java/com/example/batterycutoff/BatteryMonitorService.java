@@ -16,12 +16,15 @@ import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.util.Log;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Calendar;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -35,10 +38,23 @@ public class BatteryMonitorService extends Service {
     /** Khi tắt nguồn ở ngưỡng X, bật lại khi pin xuống X - RESUME_DROP. */
     private static final int RESUME_DROP = 3;
 
+    /** Lịch sạc chậm: bật từ 23:00, pin đầy trước 07:00. */
+    private static final int SCHEDULE_START_MIN = 23 * 60;
+    private static final int SCHEDULE_END_MIN = 7 * 60;
+    /** Chu kỳ bật/tắt ổ cắm trong chế độ sạc chậm (phút). */
+    private static final int CYCLE_MIN = 15;
+    /** Tốc độ sạc ước tính (%/phút), lấy thấp để sạc đầy sớm hơn 7h một chút. */
+    private static final double RATE_PCT_PER_MIN = 0.7;
+    private static final long TICK_MS = 60_000L;
+
     private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable tick = this::tick;
     private SharedPreferences prefs;
     private boolean alerted = false;
     private int lastPct = -1;
+    /** Trạng thái ổ cắm đã gửi lần cuối (null = chưa gửi). */
+    private Boolean lastSentOn = null;
 
     private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
         @Override
@@ -61,6 +77,7 @@ public class BatteryMonitorService extends Service {
         }
 
         registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        handler.postDelayed(tick, TICK_MS);
     }
 
     @Override
@@ -70,6 +87,7 @@ public class BatteryMonitorService extends Service {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacks(tick);
         unregisterReceiver(batteryReceiver);
         net.shutdown();
         prefs.edit().putBoolean(MainActivity.KEY_RUNNING, false).apply();
@@ -90,48 +108,97 @@ public class BatteryMonitorService extends Service {
             return;
         }
         int pct = level * 100 / scale;
+        lastPct = pct;
         boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
                 || status == BatteryManager.BATTERY_STATUS_FULL;
 
         int threshold = prefs.getInt(MainActivity.KEY_THRESHOLD, 100);
-        boolean cutOff = prefs.getBoolean(MainActivity.KEY_CUT_OFF, false);
 
-        if (pct != lastPct) {
-            lastPct = pct;
-            getSystemService(NotificationManager.class)
-                    .notify(NOTIF_MONITOR, buildMonitorNotification(pct, threshold));
+        getSystemService(NotificationManager.class)
+                .notify(NOTIF_MONITOR, buildMonitorNotification(pct, threshold));
+
+        if (!charging) {
+            alerted = false;
+        } else if (pct >= threshold) {
+            if (!alerted) {
+                alerted = true;
+                showFullAlert(pct);
+            }
+        } else {
+            alerted = false;
         }
 
-        // Đã tắt ổ cắm: bật lại khi pin xuống đủ thấp.
+        // Chế độ sạc chậm do tick() điều khiển, không cắt tức thì ở đây.
+        if (isScheduleOn()) {
+            return;
+        }
+
+        boolean cutOff = prefs.getBoolean(MainActivity.KEY_CUT_OFF, false);
         if (cutOff) {
             if (pct <= threshold - RESUME_DROP) {
-                String url = prefs.getString(MainActivity.KEY_URL_ON, "");
-                if (!url.isEmpty()) {
-                    sendCommand(url);
-                }
+                sendState(true);
                 prefs.edit().putBoolean(MainActivity.KEY_CUT_OFF, false).apply();
             }
             return;
         }
 
-        if (!charging) {
-            alerted = false;
-            return;
+        if (charging && pct >= threshold) {
+            sendState(false);
+            prefs.edit().putBoolean(MainActivity.KEY_CUT_OFF, true).apply();
+        }
+    }
+
+    private boolean isScheduleOn() {
+        return prefs.getBoolean(MainActivity.KEY_SCHEDULE, false);
+    }
+
+    /** Chạy mỗi phút: quyết định bật/tắt ổ cắm theo lịch sạc chậm. */
+    private void tick() {
+        if (isScheduleOn() && lastPct >= 0) {
+            sendState(desiredScheduleOn());
+        }
+        handler.postDelayed(tick, TICK_MS);
+    }
+
+    /**
+     * Ngoài khung 23h–7h: bật ổ cắm (sạc bình thường).
+     * Trong khung: bật theo tỷ lệ cần thiết để pin đầy trước 7h.
+     */
+    private boolean desiredScheduleOn() {
+        Calendar cal = Calendar.getInstance();
+        int nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        boolean inWindow = nowMin >= SCHEDULE_START_MIN || nowMin < SCHEDULE_END_MIN;
+        if (!inWindow) {
+            return true;
         }
 
-        if (pct >= threshold) {
-            if (!alerted) {
-                alerted = true;
-                showFullAlert(pct);
-            }
-            String url = prefs.getString(MainActivity.KEY_URL_OFF, "");
-            if (!url.isEmpty()) {
-                sendCommand(url);
-                prefs.edit().putBoolean(MainActivity.KEY_CUT_OFF, true).apply();
-            }
-        } else {
-            alerted = false;
+        int threshold = prefs.getInt(MainActivity.KEY_THRESHOLD, 100);
+        if (lastPct >= threshold) {
+            return false;
         }
+
+        int remaining = nowMin < SCHEDULE_END_MIN
+                ? SCHEDULE_END_MIN - nowMin
+                : (24 * 60 - nowMin) + SCHEDULE_END_MIN;
+        double onMinNeeded = (threshold - lastPct) / RATE_PCT_PER_MIN;
+        double duty = Math.min(1.0, onMinNeeded / remaining);
+
+        int onLen = (int) Math.ceil(duty * CYCLE_MIN);
+        int posInCycle = nowMin % CYCLE_MIN;
+        return posInCycle < onLen;
+    }
+
+    /** Gửi lệnh bật/tắt ổ cắm, chỉ khi trạng thái thay đổi. */
+    private void sendState(boolean on) {
+        if (lastSentOn != null && lastSentOn == on) {
+            return;
+        }
+        String url = prefs.getString(on ? MainActivity.KEY_URL_ON : MainActivity.KEY_URL_OFF, "");
+        if (url.isEmpty()) {
+            return;
+        }
+        lastSentOn = on;
+        sendCommand(url);
     }
 
     /** Gọi URL của ổ cắm thông minh trên luồng nền. */
