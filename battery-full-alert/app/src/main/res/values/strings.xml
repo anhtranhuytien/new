@@ -1,21 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Báo pin đầy</string>
-    <string name="threshold_label">Báo khi pin đạt (%)</string>
-    <string name="threshold_hint">Nhập từ 1 đến 100</string>
-    <string name="start_monitor">Bắt đầu theo dõi</string>
-    <string name="stop_monitor">Dừng theo dõi</string>
-    <string name="invalid_threshold">Ngưỡng phải từ 1 đến 100</string>
-    <string name="note">Lưu ý: ứng dụng không thể tự ngắt nguồn sạc (cần quyền root hoặc ổ cắm thông minh). Ứng dụng sẽ báo rung và âm thanh để bạn rút sạc.</string>
+    <string name="threshold_label">Ngắt sạc khi pin đạt (%)</string>
+    <string name="threshold_hint">Nhập từ 5 đến 100</string>
+    <string name="url_off_label">URL tắt ổ cắm thông minh</string>
+    <string name="url_off_hint">VD: http://192.168.1.50/relay/0?turn=off</string>
+    <string name="url_on_label">URL bật ổ cắm thông minh</string>
+    <string name="url_on_hint">VD: http://192.168.1.50/relay/0?turn=on</string>
+    <string name="start_monitor">Bắt đầu</string>
+    <string name="stop_monitor">Dừng</string>
+    <string name="invalid_threshold">Ngưỡng phải từ 5 đến 100</string>
+    <string name="note">Ứng dụng không thể cắt điện trực tiếp. Muốn ngắt sạc thật, hãy nhập URL điều khiển ổ cắm thông minh (Shelly, Tasmota, Home Assistant...) cùng mạng Wi-Fi với điện thoại. Để trống nếu chỉ muốn báo.</string>
     <string name="status_not_charging">Đang dùng pin</string>
     <string name="status_charging">Đang sạc</string>
     <string name="status_full">Đã đầy</string>
-    <string name="status_monitoring">Đang theo dõi (ngưỡng %d%%)</string>
     <string name="status_idle">Chưa theo dõi</string>
     <string name="fg_channel_name">Theo dõi pin</string>
     <string name="fg_title">Đang theo dõi pin</string>
-    <string name="fg_text">Pin %d%% · Ngưỡng báo %d%%</string>
+    <string name="fg_text">Pin %d%% · Ngắt ở %d%%</string>
     <string name="alert_channel_name">Cảnh báo pin đầy</string>
     <string name="alert_title">Pin đã đầy</string>
-    <string name="alert_text">Pin đạt %d%%. Hãy rút sạc để bảo vệ pin.</string>
+    <string name="alert_text">Pin đạt %d%%. Đã gửi lệnh ngắt sạc (nếu có ổ cắm).</string>
 </resources>

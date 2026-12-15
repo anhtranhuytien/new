@@ -20,11 +20,16 @@ public class MainActivity extends Activity {
     static final String PREFS = "battery_prefs";
     static final String KEY_THRESHOLD = "threshold";
     static final String KEY_RUNNING = "running";
+    static final String KEY_CUT_OFF = "cut_off";
+    static final String KEY_URL_OFF = "url_off";
+    static final String KEY_URL_ON = "url_on";
     private static final int REQ_NOTIF = 1;
 
     private TextView txtBattery;
     private TextView txtStatus;
     private EditText edtThreshold;
+    private EditText edtUrlOff;
+    private EditText edtUrlOn;
     private Button btnToggle;
     private SharedPreferences prefs;
 
@@ -43,10 +48,14 @@ public class MainActivity extends Activity {
         txtBattery = findViewById(R.id.txtBattery);
         txtStatus = findViewById(R.id.txtStatus);
         edtThreshold = findViewById(R.id.edtThreshold);
+        edtUrlOff = findViewById(R.id.edtUrlOff);
+        edtUrlOn = findViewById(R.id.edtUrlOn);
         btnToggle = findViewById(R.id.btnToggle);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
 
         edtThreshold.setText(String.valueOf(prefs.getInt(KEY_THRESHOLD, 100)));
+        edtUrlOff.setText(prefs.getString(KEY_URL_OFF, ""));
+        edtUrlOn.setText(prefs.getString(KEY_URL_ON, ""));
         btnToggle.setOnClickListener(v -> toggleMonitor());
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -79,7 +88,7 @@ public class MainActivity extends Activity {
     private void toggleMonitor() {
         if (prefs.getBoolean(KEY_RUNNING, false)) {
             stopService(new Intent(this, BatteryMonitorService.class));
-            prefs.edit().putBoolean(KEY_RUNNING, false).apply();
+            prefs.edit().putBoolean(KEY_RUNNING, false).putBoolean(KEY_CUT_OFF, false).apply();
             updateButton();
             return;
         }
@@ -90,18 +99,20 @@ public class MainActivity extends Activity {
         } catch (NumberFormatException e) {
             threshold = -1;
         }
-        if (threshold < 1 || threshold > 100) {
+        if (threshold < 5 || threshold > 100) {
             Toast.makeText(this, R.string.invalid_threshold, Toast.LENGTH_SHORT).show();
             return;
         }
 
         prefs.edit()
                 .putInt(KEY_THRESHOLD, threshold)
+                .putString(KEY_URL_OFF, edtUrlOff.getText().toString().trim())
+                .putString(KEY_URL_ON, edtUrlOn.getText().toString().trim())
+                .putBoolean(KEY_CUT_OFF, false)
                 .putBoolean(KEY_RUNNING, true)
                 .apply();
 
-        Intent svc = new Intent(this, BatteryMonitorService.class);
-        startForegroundService(svc);
+        startForegroundService(new Intent(this, BatteryMonitorService.class));
         updateButton();
     }
 

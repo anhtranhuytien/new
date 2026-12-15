@@ -17,14 +17,26 @@ import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.util.Log;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class BatteryMonitorService extends Service {
 
+    private static final String TAG = "BatteryMonitor";
     private static final String CHANNEL_MONITOR = "battery_monitor";
     private static final String CHANNEL_ALERT = "battery_alert";
     private static final int NOTIF_MONITOR = 1;
     private static final int NOTIF_ALERT = 2;
+    /** Khi tắt nguồn ở ngưỡng X, bật lại khi pin xuống X - RESUME_DROP. */
+    private static final int RESUME_DROP = 3;
 
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private SharedPreferences prefs;
     private boolean alerted = false;
     private int lastPct = -1;
 
@@ -38,6 +50,7 @@ public class BatteryMonitorService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        prefs = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
         createChannels();
 
         Notification n = buildMonitorNotification(0, 100);
@@ -58,8 +71,8 @@ public class BatteryMonitorService extends Service {
     @Override
     public void onDestroy() {
         unregisterReceiver(batteryReceiver);
-        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
-                .edit().putBoolean(MainActivity.KEY_RUNNING, false).apply();
+        net.shutdown();
+        prefs.edit().putBoolean(MainActivity.KEY_RUNNING, false).apply();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
@@ -80,13 +93,25 @@ public class BatteryMonitorService extends Service {
         boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
                 || status == BatteryManager.BATTERY_STATUS_FULL;
 
-        int threshold = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
-                .getInt(MainActivity.KEY_THRESHOLD, 100);
+        int threshold = prefs.getInt(MainActivity.KEY_THRESHOLD, 100);
+        boolean cutOff = prefs.getBoolean(MainActivity.KEY_CUT_OFF, false);
 
         if (pct != lastPct) {
             lastPct = pct;
-            NotificationManager nm = getSystemService(NotificationManager.class);
-            nm.notify(NOTIF_MONITOR, buildMonitorNotification(pct, threshold));
+            getSystemService(NotificationManager.class)
+                    .notify(NOTIF_MONITOR, buildMonitorNotification(pct, threshold));
+        }
+
+        // Đã tắt ổ cắm: bật lại khi pin xuống đủ thấp.
+        if (cutOff) {
+            if (pct <= threshold - RESUME_DROP) {
+                String url = prefs.getString(MainActivity.KEY_URL_ON, "");
+                if (!url.isEmpty()) {
+                    sendCommand(url);
+                }
+                prefs.edit().putBoolean(MainActivity.KEY_CUT_OFF, false).apply();
+            }
+            return;
         }
 
         if (!charging) {
@@ -94,12 +119,44 @@ public class BatteryMonitorService extends Service {
             return;
         }
 
-        if (pct >= threshold && !alerted) {
-            alerted = true;
-            showFullAlert(pct);
-        } else if (pct < threshold) {
+        if (pct >= threshold) {
+            if (!alerted) {
+                alerted = true;
+                showFullAlert(pct);
+            }
+            String url = prefs.getString(MainActivity.KEY_URL_OFF, "");
+            if (!url.isEmpty()) {
+                sendCommand(url);
+                prefs.edit().putBoolean(MainActivity.KEY_CUT_OFF, true).apply();
+            }
+        } else {
             alerted = false;
         }
+    }
+
+    /** Gọi URL của ổ cắm thông minh trên luồng nền. */
+    private void sendCommand(String urlStr) {
+        net.submit(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setRequestMethod("GET");
+                int code = conn.getResponseCode();
+                Log.i(TAG, "Smart plug " + urlStr + " -> HTTP " + code);
+                InputStream in = code < 400 ? conn.getInputStream() : conn.getErrorStream();
+                if (in != null) {
+                    in.close();
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Smart plug command failed: " + e);
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        });
     }
 
     private void createChannels() {

@@ -9,7 +9,11 @@
 - Thiết bị đã root và có module can thiệp sạc (phụ thuộc máy).
 - Ổ cắm/ổ điện thông minh (smart plug) có API, ứng dụng gọi lệnh tắt khi pin đầy.
 
-Phiên bản này chỉ **báo** để bạn rút sạc.
+Cách app ngắt sạc: nhập URL điều khiển ổ cắm thông minh có API HTTP nội bộ (ví dụ Shelly Gen1: `http://IP/relay/0?turn=off` và `?turn=on`; Tasmota: `http://IP/cm?cmnd=Power%20off` và `Power%20on`).
+- Khi pin đạt ngưỡng đang sạc: app gửi lệnh **tắt** ổ cắm.
+- Khi pin xuống thấp hơn ngưỡng 3%: app gửi lệnh **bật** lại.
+- Để trống URL: app chỉ báo, không ngắt sạc.
+- Điện thoại và ổ cắm phải cùng mạng Wi-Fi. Ổ cắm cần đặt ở chế độ cho phép điều khiển qua mạng nội bộ.
 
 ## Tính năng
 
